@@ -100,7 +100,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.savedstate.ktx)
     implementation(libs.androidx.activity.compose)
-    implementation("io.github.shivathapaa:nepali-date-picker-core:3.3.0")
 
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
