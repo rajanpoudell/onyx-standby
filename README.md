@@ -146,3 +146,5 @@ Internet access in `:app` is only used for GitHub Release updates — no ads, an
 
 MIT License — see [LICENSE](LICENSE).  
 Bundled Poppins and Bebas Neue fonts are licensed under SIL Open Font License 1.1 (OFL-1.1) — see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+##Yoo
