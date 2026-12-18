@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.standby.amoled.NepaliDate
 import com.standby.amoled.i18n.AppStringsProvider
 import com.standby.amoled.i18n.LocalStrings
 import com.standby.amoled.ui.theme.AmoledBlack
@@ -50,10 +51,6 @@ data class CalendarMonthGrid(
     val weeks: List<List<Int?>>
 )
 
-/**
- * Pure JVM-testable monthly calendar grid builder.
- * Respects locale-specific first day of week and never allocates during idle frames.
- */
 object CalendarGridBuilder {
     fun build(date: LocalDate, firstDayOfWeek: DayOfWeek): CalendarMonthGrid {
         val ym = YearMonth.from(date)
@@ -75,11 +72,6 @@ object CalendarGridBuilder {
     }
 }
 
-/**
- * Calm pure-AMOLED monthly calendar displayed on the right side of the Split page
- * whenever no media session is active. Scales safely across compact (5.4") to large (6.9"+)
- * Android displays and large accessibility font scales without clipping 6-row months.
- */
 @Composable
 fun MinimalCalendarCard(
     clockState: State<LocalDateTime>,
@@ -99,18 +91,31 @@ fun MinimalCalendarCard(
     }
     val locale = strings.language.locale
 
+    val bsDate = remember(today) { NepaliDate.fromAd(today) }
+    val bsGrid = remember(today.year, today.monthValue, today.dayOfMonth) {
+        NepaliDate.buildBsMonthGrid(today)
+    }
+
     val grid = remember(today.year, today.monthValue, strings.language) {
         val firstDay = WeekFields.of(locale).firstDayOfWeek
         CalendarGridBuilder.build(today, firstDay)
     }
-    val monthHeader = remember(today.year, today.monthValue, strings.language) {
-        today.format(AppStringsProvider.monthYearFormatter(strings.language)).uppercase(locale)
+    val monthHeader = remember(today.year, today.monthValue, strings.language, bsDate) {
+        if (bsDate != null) {
+            NepaliDate.formatHeader(bsDate, devanagari = true)
+        } else {
+            today.format(AppStringsProvider.monthYearFormatter(strings.language)).uppercase(locale)
+        }
     }
-    val weekdayLabels = remember(grid.weekdayOrder, strings.language) {
-        grid.weekdayOrder.map { dow ->
-            dow.getDisplayName(TextStyle.NARROW_STANDALONE, locale)
-                .ifBlank { dow.getDisplayName(TextStyle.NARROW, locale) }
-                .uppercase(locale)
+    val weekdayLabels = remember(grid.weekdayOrder, strings.language, bsGrid) {
+        if (bsGrid != null) {
+            NepaliDate.weekdayLabelsNp
+        } else {
+            grid.weekdayOrder.map { dow ->
+                dow.getDisplayName(TextStyle.NARROW_STANDALONE, locale)
+                    .ifBlank { dow.getDisplayName(TextStyle.NARROW, locale) }
+                    .uppercase(locale)
+            }
         }
     }
 
@@ -130,9 +135,9 @@ fun MinimalCalendarCard(
         ) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val showPermissionHint = !hasMediaPermission && !isAodDimmed
-            val rowCount = grid.weeks.size.coerceAtLeast(5)
+            val weeks = bsGrid?.weeks ?: grid.weeks
+            val rowCount = weeks.size.coerceAtLeast(5)
 
-            // Reserve space for header + weekday row + optional 1-line link, divide remainder across weeks
             val reservedHeightDp = if (showPermissionHint) 68f else 50f
             val availableGridHeightDp = (maxHeight.value - reservedHeightDp).coerceAtLeast(96f)
             val cellSizeDp = minOf(
@@ -149,7 +154,6 @@ fun MinimalCalendarCard(
                 modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Month + Year Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,7 +176,6 @@ fun MinimalCalendarCard(
                     )
                 }
 
-                // Weekday Initials Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -191,18 +194,21 @@ fun MinimalCalendarCard(
                     }
                 }
 
-                // Calendar Weeks Grid (5 or 6 rows, never clipped)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    grid.weeks.forEach { week ->
+                    weeks.forEach { week ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             week.forEach { day ->
-                                val isToday = day == today.dayOfMonth
+                                val isToday = if (bsGrid != null) {
+                                    day == bsGrid.todayDay
+                                } else {
+                                    day == today.dayOfMonth
+                                }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -230,7 +236,11 @@ fun MinimalCalendarCard(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = day.toString(),
+                                                text = if (bsGrid != null) {
+                                                    NepaliDate.toDevanagariDigits(day.toString())
+                                                } else {
+                                                    day.toString()
+                                                },
                                                 color = dayColor,
                                                 fontSize = daySp.sp,
                                                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
@@ -245,7 +255,6 @@ fun MinimalCalendarCard(
                     }
                 }
 
-                // Whisper-minimal music permission hint when notification access is not granted yet
                 if (showPermissionHint) {
                     Text(
                         text = strings.calendarEnableMusicLink,
