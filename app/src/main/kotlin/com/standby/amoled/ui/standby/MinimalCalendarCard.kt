@@ -33,51 +33,43 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.standby.amoled.NepaliDate
+import com.standby.amoled.i18n.AppStringsProvider
 import com.standby.amoled.i18n.LocalStrings
 import com.standby.amoled.ui.theme.AmoledBlack
-import dev.shivathapaa.nepalidatepickerkmp.data.NepaliDateConverter
-import dev.shivathapaa.nepalidatepickerkmp.data.SimpleDate
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.format.TextStyle
+import java.time.temporal.WeekFields
 
 @Immutable
 data class CalendarMonthGrid(
+    val yearMonth: YearMonth,
+    val weekdayOrder: List<DayOfWeek>,
     val weeks: List<List<Int?>>
 )
 
-private val nepaliMonthsNp = arrayOf(
-    "बैशाख", "जेठ", "असार", "श्रावण", "भदौ", "आश्विन",
-    "कार्तिक", "मंसिर", "पौष", "माघ", "फाल्गुन", "चैत्र"
-)
+object CalendarGridBuilder {
+    fun build(date: LocalDate, firstDayOfWeek: DayOfWeek): CalendarMonthGrid {
+        val ym = YearMonth.from(date)
+        val weekdayOrder = List(7) { offset -> firstDayOfWeek.plus(offset.toLong()) }
+        val firstOfMonth = ym.atDay(1)
+        val leadingBlanks = (firstOfMonth.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
+        val totalDays = ym.lengthOfMonth()
 
-private val nepaliWeekdaysNp = listOf("आ", "सो", "मं", "बु", "बि", "शु", "श")
+        val cells = ArrayList<Int?>(leadingBlanks + totalDays + 6)
+        repeat(leadingBlanks) { cells.add(null) }
+        for (day in 1..totalDays) cells.add(day)
+        while (cells.size % 7 != 0) cells.add(null)
 
-private fun toDevanagariDigits(input: String): String =
-    input.map { ch -> if (ch in '0'..'9') ('०' + (ch - '0')) else ch }.joinToString("")
-
-private fun buildBsGrid(todayAd: LocalDate): Pair<String, Pair<Int, List<List<Int?>>>> {
-    val bsToday = NepaliDateConverter.convertEnglishToNepali(
-        englishYear = todayAd.year,
-        englishMonth = todayAd.monthValue,
-        englishDay = todayAd.dayOfMonth
-    )
-    val daysInMonth = NepaliDateConverter.getTotalDaysInNepaliMonth(
-        year = bsToday.year,
-        month = bsToday.month
-    )
-    // Find weekday of BS day 1 using the Gregorian offset (Sunday = 0 .. Saturday = 6)
-    val firstDayAd = todayAd.minusDays((bsToday.dayOfMonth - 1).toLong())
-    val leadingBlanks = firstDayAd.dayOfWeek.value % 7
-
-    val cells = ArrayList<Int?>(leadingBlanks + daysInMonth + 6)
-    repeat(leadingBlanks) { cells.add(null) }
-    for (d in 1..daysInMonth) cells.add(d)
-    while (cells.size % 7 != 0) cells.add(null)
-
-    val monthName = nepaliMonthsNp.getOrElse(bsToday.month - 1) { "" }
-    val header = "$monthName ${toDevanagariDigits(bsToday.year.toString())}"
-
-    return header to (bsToday.dayOfMonth to cells.chunked(7))
+        return CalendarMonthGrid(
+            yearMonth = ym,
+            weekdayOrder = weekdayOrder,
+            weeks = cells.chunked(7)
+        )
+    }
 }
 
 @Composable
@@ -97,12 +89,35 @@ fun MinimalCalendarCard(
     } else {
         cachedDate
     }
+    val locale = strings.language.locale
 
-    val (monthHeader, dayAndWeeks) = remember(today.year, today.monthValue, today.dayOfMonth) {
-        buildBsGrid(today)
+    val bsDate = remember(today) { NepaliDate.fromAd(today) }
+    val bsGrid = remember(today.year, today.monthValue, today.dayOfMonth) {
+        NepaliDate.buildBsMonthGrid(today)
     }
-    val todayBsDay = dayAndWeeks.first
-    val weeks = dayAndWeeks.second
+
+    val grid = remember(today.year, today.monthValue, strings.language) {
+        val firstDay = WeekFields.of(locale).firstDayOfWeek
+        CalendarGridBuilder.build(today, firstDay)
+    }
+    val monthHeader = remember(today.year, today.monthValue, strings.language, bsDate) {
+        if (bsDate != null) {
+            NepaliDate.formatHeader(bsDate, devanagari = true)
+        } else {
+            today.format(AppStringsProvider.monthYearFormatter(strings.language)).uppercase(locale)
+        }
+    }
+    val weekdayLabels = remember(grid.weekdayOrder, strings.language, bsGrid) {
+        if (bsGrid != null) {
+            NepaliDate.weekdayLabelsNp
+        } else {
+            grid.weekdayOrder.map { dow ->
+                dow.getDisplayName(TextStyle.NARROW_STANDALONE, locale)
+                    .ifBlank { dow.getDisplayName(TextStyle.NARROW, locale) }
+                    .uppercase(locale)
+            }
+        }
+    }
 
     Surface(
         modifier = modifier,
@@ -120,6 +135,7 @@ fun MinimalCalendarCard(
         ) {
             val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
             val showPermissionHint = !hasMediaPermission && !isAodDimmed
+            val weeks = bsGrid?.weeks ?: grid.weeks
             val rowCount = weeks.size.coerceAtLeast(5)
 
             val reservedHeightDp = if (showPermissionHint) 68f else 50f
@@ -164,7 +180,7 @@ fun MinimalCalendarCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    nepaliWeekdaysNp.forEach { label ->
+                    weekdayLabels.forEach { label ->
                         Text(
                             text = label,
                             color = palette.secondaryText.copy(alpha = 0.72f),
@@ -188,7 +204,11 @@ fun MinimalCalendarCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             week.forEach { day ->
-                                val isToday = day == todayBsDay
+                                val isToday = if (bsGrid != null) {
+                                    day == bsGrid.todayDay
+                                } else {
+                                    day == today.dayOfMonth
+                                }
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
@@ -216,7 +236,11 @@ fun MinimalCalendarCard(
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
-                                                text = toDevanagariDigits(day.toString()),
+                                                text = if (bsGrid != null) {
+                                                    NepaliDate.toDevanagariDigits(day.toString())
+                                                } else {
+                                                    day.toString()
+                                                },
                                                 color = dayColor,
                                                 fontSize = daySp.sp,
                                                 fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
